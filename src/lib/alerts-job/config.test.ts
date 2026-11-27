@@ -11,6 +11,16 @@ describe("authorizeCron", () => {
     expect(authorizeCron("Bearer secret", "secret")).toBe(true);
     expect(authorizeCron("Bearer secret-long", "secret")).toBe(false);
   });
+  it("rejects malformed authorization headers", () => {
+    expect(authorizeCron("secret", "secret")).toBe(false);
+    expect(authorizeCron("bearer secret", "secret")).toBe(false);
+    expect(authorizeCron("Bearer", "secret")).toBe(false);
+    expect(authorizeCron("Bearer ", "secret")).toBe(false);
+    expect(authorizeCron("Bearer  secret", "secret")).toBe(false);
+    expect(authorizeCron(" Bearer secret", "secret")).toBe(false);
+    expect(authorizeCron("Bearer secret ", "secret")).toBe(false);
+    expect(authorizeCron("Basic secret", "secret")).toBe(false);
+  });
 });
 
 describe("missingAlertEnvironment", () => {
