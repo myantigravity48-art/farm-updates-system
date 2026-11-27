@@ -12,6 +12,7 @@ const geist = Geist({ variable: "--font-geist-sans", subsets: ["latin"], weight:
 export const metadata: Metadata = {
   title: "Farm updates system",
   description: "Farm work reminders and updates",
+  robots: { index: false, follow: false },
 };
 
 /**
