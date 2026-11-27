@@ -1,3 +1,4 @@
+import { notFound } from "next/navigation";
 import { EmailPreview, type EmailPreviewSample } from "@/components/email-preview/email-preview";
 import { renderAlertEmail, renderDoneNotice } from "@/lib/email/render";
 import { renderAlertEmailHtml, renderDoneNoticeHtml } from "@/lib/email/render-html";
@@ -76,5 +77,6 @@ function samples(): EmailPreviewSample[] {
 }
 
 export default function EmailPreviewPage() {
+  if (process.env.NODE_ENV === "production") notFound();
   return <EmailPreview samples={samples()} />;
 }

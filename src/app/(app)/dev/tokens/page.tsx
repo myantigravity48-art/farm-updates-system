@@ -1,3 +1,4 @@
+import { notFound } from "next/navigation";
 import { PageHeader } from "@/components/page-header";
 import { StatusPill, type StatusVariant } from "@/components/status-pill";
 
@@ -25,6 +26,7 @@ function ThemeSwatches({ theme }: { theme: "dark" | "light" }) {
 }
 
 export default function TokensPage() {
+  if (process.env.NODE_ENV === "production") notFound();
   return <>
     <PageHeader title="Design tokens" />
     <div className="space-y-10"><ThemeSwatches theme="dark" /><ThemeSwatches theme="light" /></div>
