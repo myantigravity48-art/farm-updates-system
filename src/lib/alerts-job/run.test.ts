@@ -42,6 +42,38 @@ describe("runDailyAlerts", () => {
     expect(await runDailyAlerts(deps, { dryRun: true, force: true })).toMatchObject({ ok: true, dryRun: true });
   });
 
+  it("runs only during the 08:00 London hour for both UTC cron entries", async () => {
+    const winter = data();
+    winter.farms = [{ ...winter.farms[0], plantingDate: "2027-12-01", anchorDate: "2027-12-01" }];
+    const winterBefore = dependencies({ now: () => new Date("2027-12-18T07:30:00.000Z"), loadData: async () => winter });
+    expect(await runDailyAlerts(winterBefore, { dryRun: false, force: false })).toEqual({ ok: true, skipped: "not send hour" });
+    const winterDuring = dependencies({ now: () => new Date("2027-12-18T08:30:00.000Z"), loadData: async () => winter });
+    expect(await runDailyAlerts(winterDuring, { dryRun: false, force: false })).toMatchObject({ ok: true, sentCount: 1 });
+
+    const summerDuring = dependencies({ now: () => new Date("2027-06-17T07:30:00.000Z") });
+    expect(await runDailyAlerts(summerDuring, { dryRun: false, force: false })).toMatchObject({ ok: true, sentCount: 1 });
+    const summerAfter = dependencies({ now: () => new Date("2027-06-17T08:30:00.000Z") });
+    expect(await runDailyAlerts(summerAfter, { dryRun: false, force: false })).toEqual({ ok: true, skipped: "not send hour" });
+  });
+
+  it("sends nothing when the same hour runs twice", async () => {
+    const claim = vi.fn(async (recipientId: string, keys: Parameters<AlertJobDependencies["claim"]>[1]) => keys.map((key, index) => ({ ...key, recipientId, id: `claimed-${index}` }) as ClaimedAlert));
+    const send = vi.fn(async () => ({ ok: true as const, id: "provider-1" }));
+    expect(await runDailyAlerts(dependencies({ claim, send }), { dryRun: false, force: false })).toMatchObject({ ok: true, sentCount: 1 });
+    expect(send).toHaveBeenCalledOnce();
+
+    const sent = claim.mock.calls[0][1].map((key) => ({ ...key, recipientId: "r1" }));
+    const secondClaim = vi.fn();
+    const secondSend = vi.fn();
+    const second = await runDailyAlerts(
+      dependencies({ loadData: async () => ({ ...data(), sent }), claim: secondClaim, send: secondSend }),
+      { dryRun: false, force: false },
+    );
+    expect(second).toEqual({ ok: true, skipped: "nothing to send" });
+    expect(secondClaim).not.toHaveBeenCalled();
+    expect(secondSend).not.toHaveBeenCalled();
+  });
+
   it("skips when there are no enabled recipients or alerts", async () => {
     expect(await runDailyAlerts(dependencies({ loadData: async () => data([]) }), { dryRun: false, force: true })).toEqual({ ok: true, skipped: "nothing to send" });
     expect(await runDailyAlerts(dependencies({ loadData: async () => ({ ...data(), sent: [{ recipientId: "r1", farmStageId: "s1", alertType: "heads_up", occurrenceKey: "1:heads_up:2027-07-01" }] }) }), { dryRun: false, force: true })).toEqual({ ok: true, skipped: "nothing to send" });

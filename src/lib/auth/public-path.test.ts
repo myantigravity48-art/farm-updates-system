@@ -9,6 +9,9 @@ describe("isPublicPath", () => {
     "/_next/static/chunk.js",
     "/api/cron/daily-alerts",
     "/api/cron/daily-alerts/",
+    "/api/cron/daily-alerts?slot=second",
+    "/api/cron/daily-alerts/?slot=second",
+    "/robots.txt",
     "/manifest.webmanifest",
     "/icon",
     "/apple-icon",
@@ -23,6 +26,7 @@ describe("isPublicPath", () => {
     "/farms",
     "/api/cron/daily-alerts/extra",
     "/api/cron/daily-alerts/../farms",
+    "/api/cron/other?slot=second",
     "/icon-192/extra",
     "/icons",
   ])("rejects %s", (path) => expect(isPublicPath(path)).toBe(false));

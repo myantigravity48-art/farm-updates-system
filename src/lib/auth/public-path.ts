@@ -1,6 +1,7 @@
 const AUTH_PATHS = new Set(["/login", "/forgot-password"]);
 const PUBLIC_ASSET_PATHS = new Set([
   "/favicon.ico",
+  "/robots.txt",
   "/manifest.webmanifest",
   "/icon",
   "/apple-icon",
@@ -11,12 +12,15 @@ const PUBLIC_ASSET_PATHS = new Set([
 const STATIC_PATH = /(?:^|\/)(?:_next\/static|_next\/image|favicon\.ico)(?:\/|$)|\.[^/]+$/;
 
 export function isPublicPath(pathname: string): boolean {
-  if (pathname === "/api/cron/daily-alerts" || pathname === "/api/cron/daily-alerts/") return true;
-  if (pathname.split("/").some((part) => part === "." || part === "..")) return false;
+  // Cron entries may carry a distinguishing query string when two schedules
+  // share one path, so ignore any query or fragment before matching.
+  const path = pathname.split(/[?#]/)[0];
+  if (path === "/api/cron/daily-alerts" || path === "/api/cron/daily-alerts/") return true;
+  if (path.split("/").some((part) => part === "." || part === "..")) return false;
   return (
-    AUTH_PATHS.has(pathname) ||
-    pathname === "/" ||
-    PUBLIC_ASSET_PATHS.has(pathname) ||
-    STATIC_PATH.test(pathname)
+    AUTH_PATHS.has(path) ||
+    path === "/" ||
+    PUBLIC_ASSET_PATHS.has(path) ||
+    STATIC_PATH.test(path)
   );
 }
