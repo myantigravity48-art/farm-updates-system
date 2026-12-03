@@ -1,6 +1,6 @@
 # Daily alert job
 
-The job loads farms, farm stages, templates, season windows, alert settings, enabled recipients and previously sent log rows. Each table query pages in blocks of 1,000 until the final short page. The planner computes eligible occurrences using today's Europe/London calendar date. Unless `force=1` is supplied, the job sends only during the four-hour Europe/London window that starts at the configured send hour.
+The job loads farms, farm stages, templates, season windows, alert settings, enabled recipients, previously sent log rows and unfinished log rows. Each table query pages in blocks of 1,000 until the final short page. The planner computes eligible occurrences using today's Europe/London calendar date. Unless `force=1` is supplied, the job sends only during the four-hour Europe/London window that starts at the configured send hour.
 
 For each recipient, the job atomically claims eligible occurrence keys before rendering and sending one digest email (or a single-alert email). A 600 ms pause separates recipient sends. It records the provider message ID on success and a short error code on failure. Failed rows can be retried immediately, up to five claims in total. A row that has failed on its fifth claim is never claimed again: the planner still plans the occurrence, and the run reports it as `exhaustedCount` and skips it without an email. A pending claim is reclaimable after 30 minutes if a process stopped before finishing it. The database unique key and claim function prevent concurrent jobs from sending the same occurrence.
 

@@ -14,7 +14,7 @@ Conclusion: date-only handling itself is sound. Every calendar date is parsed wi
 - **Why it matters:** If the one viable invocation is delayed past its hour, retried later, or fails before the gate, no alerts go out that day and nothing reports an error — the route logs `daily_alerts_complete` and the dashboard still shows the stage as due. The two cron entries look like redundancy but are not: each day has a single usable slot.
 - **Smallest fix:** Gate on "at or after the send hour on a London date for which the job has not sent yet" (e.g. `londonHour(now) >= sendHour`, plus the existing per-occurrence claim for repeat protection), or move the decision into the database using a `last_run_on` date. Idempotency already prevents double sends, so a wider window is safe.
 - **Fix size:** S (one comparison plus a test), M if a persisted last-run date is preferred.
-- **Status:** confirmed by reading. The platform delay itself is Vercel behaviour, not code; the code's dependence on it is confirmed.
+- **Status:** confirmed by reading. The platform delay itself is Vercel behaviour, not code; the code's dependence on it is confirmed. **Fixed** in `99771da` and `71bfcdd`: the job runs for any London hour from `send_hour_london` to three hours later, and `vercel.json` now fires at 07:00, 08:00, 09:00 and 10:00 UTC so the later calls retry inside the same window.
 
 ### A-002 — "Now" is read after the data load, so a slow load can skip the day
 
@@ -24,7 +24,7 @@ Conclusion: date-only handling itself is sound. Every calendar date is parsed wi
 - **Why it matters:** The gate is evaluated against a later instant than the invocation, so the job's eligibility depends on database latency. Combined with A-001 there is no second chance that day.
 - **Smallest fix:** Take `const now = deps.now();` as the first statement of `runDailyAlerts`, before `loadData`, and pass that instant through.
 - **Fix size:** S
-- **Status:** confirmed by reading.
+- **Status:** confirmed by reading. **Fixed** in `5f0e5da`: `now` is read once as the first statement of the run, before `loadData`, and that single instant drives the date, the window gate and the rendered email.
 
 ### A-003 — `schedule_anchor_date` database default is the UTC date, not the London date
 
@@ -59,7 +59,7 @@ Checked: mark done / undo / manual dates / planting-date changes (`src/lib/mark-
 - **Why it matters:** The project rule is "never send the same alert twice". A Supabase blip immediately after a successful send, or a function termination in that window, produces a duplicate reminder/overdue email. The window is small but the job runs unattended.
 - **Smallest fix:** Make the idempotency key stable for the occurrence set (drop `today` from `buildAlertIdempotencyKey`) so a retry with the same claimed rows reuses the provider key, and treat a `finish` failure after a successful send as "leave pending, log and continue" instead of marking `failed`; retry `finish` once in-process.
 - **Fix size:** S
-- **Status:** confirmed by reading the control flow and the SQL. Whether the duplicate is actually delivered depends on Resend's 24-hour idempotency retention, which is provider behaviour.
+- **Status:** confirmed by reading the control flow and the SQL. Whether the duplicate is actually delivered depends on Resend's 24-hour idempotency retention, which is provider behaviour. **Fixed** in `b005011`: the `Idempotency-Key` is the recipient plus a digest of the sorted claimed row IDs with no date; a failed finish after a successful send is retried once and then the rows are left pending instead of marked failed; a pending row from an earlier London day is closed as `expired` and its key is never claimed again.
 
 ### A-006 — Marking planting done does not check the later stages' completion dates
 
@@ -89,7 +89,7 @@ Checked: mark done / undo / manual dates / planting-date changes (`src/lib/mark-
 - **Why it matters:** The same broken recipient produces a daily provider error, a daily failed row update and a daily API call, with no cap and no visible dead letter. At 5 recipients it is noise; it also hides a real configuration failure behind "we tried again".
 - **Smallest fix:** Add `and existing.attempts < 5` to the re-claim predicate, and exclude permanent error codes (`resend_403`, `resend_422`) from re-claiming; surface the count on the Alerts page or in the job log.
 - **Fix size:** S
-- **Status:** confirmed by reading.
+- **Status:** confirmed by reading. **Fixed** in `b0c076a` without a migration: the job loads failed rows at five attempts (and `expired` rows) and never passes their keys to `claim_alert_rows`. The planner still plans those occurrences, so each run counts them as `exhaustedCount` and sends nothing. The cap is enforced by the job; the SQL function itself is unchanged.
 
 ### A-009 — Double submit on Mark done is only guarded by React state
 
@@ -151,7 +151,7 @@ Checked: `src/app/api/cron/daily-alerts/route.ts` (runtime, dynamic, secret chec
 - **Why it matters:** The only signal is a `daily_alerts_failed` line in the platform logs, which nobody watches. The dashboard keeps showing the stage as due, so nothing looks broken.
 - **Smallest fix:** Wrap `loadData` and the per-recipient loop in a bounded retry (2 attempts with a short backoff), and record a per-day run marker so a later invocation can catch up; at minimum log the London date that was lost.
 - **Fix size:** M
-- **Status:** confirmed by reading.
+- **Status:** confirmed by reading. **Fixed** in `99771da` and `71bfcdd`: the four-hour window and the 07:00–10:00 UTC cron entries give the same day up to four attempts, so a transient failure is retried later without a new run marker. There is still no in-process retry; a failed call returns 500 as before, and the next entry retries the whole run.
 
 ### A-014 — The Resend request has no timeout and the route has no duration budget
 
@@ -161,7 +161,7 @@ Checked: `src/app/api/cron/daily-alerts/route.ts` (runtime, dynamic, secret chec
 - **Why it matters:** One stalled provider connection can silently truncate the run for every recipient after the first, with no per-request deadline to recover.
 - **Smallest fix:** Pass `signal: AbortSignal.timeout(10_000)` to the fetch, treat an abort as a retryable failure, and set an explicit `maxDuration` on the route with headroom for 5 sends.
 - **Fix size:** S
-- **Status:** confirmed by reading (the absence of both is visible in the code).
+- **Status:** confirmed by reading (the absence of both is visible in the code). **Fixed** in `2d1f9bb`: the request carries `AbortSignal.timeout(10_000)`, a timeout returns `resend_timeout` as a failed send for that recipient only, and the route exports `maxDuration = 60`.
 
 ### A-015 — No cap on how many alerts one digest contains
 

@@ -38,7 +38,7 @@ The job runs when the Europe/London hour is at least `send_hour_london` and less
 
 The later entries are retries. If a call fails before sending, the next call inside the window loads the same data and sends. If a call already sent, the planner finds the occurrence logged and the atomic claim finds nothing new, so extra calls are no-ops. The window does not widen what is sent; it widens when the same work may be retried.
 
-`send_hour_london` is seeded to 8 and is not editable in the app. It means the earliest send hour, not the only one. If it changes, the four entries still cover it as long as the earliest hour falls between 07:00 and 10:00 UTC, which covers both GMT and BST.
+`send_hour_london` is seeded to 8 and is not editable in the app. It means the earliest send hour, not the only one. If it changes, adjust the four UTC entries so that at least the first hour of the window is covered in both GMT and BST; with the seeded value the entries cover 08:00 to 10:59 London in winter and 08:00 to 11:59 in summer.
 
 A second trigger in the same window is safe. Each recipient's occurrence keys are claimed atomically before rendering, and `notification_log` has a unique key per farm stage, alert type, recipient and occurrence. A repeat run finds nothing left to claim.
 
