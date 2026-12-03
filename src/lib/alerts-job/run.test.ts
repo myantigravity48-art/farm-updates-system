@@ -60,6 +60,17 @@ describe("runDailyAlerts", () => {
     expect(await runDailyAlerts(at("2027-06-17T11:00:00.000Z"), { dryRun: false, force: false })).toEqual({ ok: true, skipped: "not send hour" });
   });
 
+  it("reads the current time once, before loading data", async () => {
+    let clock = new Date("2027-06-17T10:30:00.000Z");
+    const order: string[] = [];
+    const now = vi.fn(() => { order.push("now"); return new Date(clock); });
+    const loadData = vi.fn(async () => { order.push("load"); clock = new Date("2027-06-17T12:30:00.000Z"); return data(); });
+    const result = await runDailyAlerts(dependencies({ now, loadData }), { dryRun: false, force: false });
+    expect(now).toHaveBeenCalledOnce();
+    expect(order.slice(0, 2)).toEqual(["now", "load"]);
+    expect(result).toMatchObject({ ok: true, sentCount: 1 });
+  });
+
   it("sends nothing when the same hour runs twice", async () => {
     const claim = vi.fn(async (recipientId: string, keys: Parameters<AlertJobDependencies["claim"]>[1]) => keys.map((key, index) => ({ ...key, recipientId, id: `claimed-${index}` }) as ClaimedAlert));
     const send = vi.fn(async () => ({ ok: true as const, id: "provider-1" }));

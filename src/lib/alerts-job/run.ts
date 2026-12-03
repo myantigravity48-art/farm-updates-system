@@ -33,9 +33,9 @@ export function buildAlertIdempotencyKey(recipientId: string, today: string, cla
 }
 
 export async function runDailyAlerts(deps: AlertJobDependencies, options: AlertJobOptions) {
-  const data = await deps.loadData();
   const now = deps.now();
   const today = todayInLondon(now);
+  const data = await deps.loadData();
   if (!options.force && !isWithinSendWindow(now, data.settings.sendHourLondon)) return { ok: true, skipped: "not send hour" } as const;
   const plans = planDailyAlerts({ ...data, today, recipients: data.recipients });
   const recipientById = new Map(data.recipients.map((recipient) => [recipient.id, recipient]));
