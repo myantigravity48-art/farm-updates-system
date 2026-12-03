@@ -19,7 +19,7 @@ async function handle(request: Request) {
       dryRun: url.searchParams.get("dryRun") === "1",
       force: url.searchParams.get("force") === "1",
     });
-    const counts = "sentCount" in result ? { sentCount: result.sentCount, failedCount: result.failedCount, expiredCount: result.expiredCount, rateLimited: result.rateLimited } : result;
+    const counts = "sentCount" in result ? { sentCount: result.sentCount, failedCount: result.failedCount, expiredCount: result.expiredCount, exhaustedCount: result.exhaustedCount, rateLimited: result.rateLimited } : result;
     console.info(JSON.stringify({ event: "daily_alerts_complete", ...counts }));
     return NextResponse.json(result);
   } catch (error) {

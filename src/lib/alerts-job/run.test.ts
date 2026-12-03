@@ -211,4 +211,22 @@ describe("runDailyAlerts", () => {
     expect(send).not.toHaveBeenCalled();
     expect(result).toMatchObject({ sentCount: 0, expiredCount: 1, recipients: [{ index: 1, alertCount: 0, status: "skipped" }] });
   });
+
+  it("stops claiming a row after five attempts and counts it in the summary", async () => {
+    const row = { ...openRow("2027-06-17T06:00:00.000Z"), status: "failed" as const, attempts: 5, error: "resend_403" };
+    const claim = vi.fn();
+    const send = vi.fn();
+    const result = await runDailyAlerts(dependencies({ loadData: async () => ({ ...data(), openRows: [row] }), claim, send }), { dryRun: false, force: false });
+    expect(claim).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ ok: true, sentCount: 0, exhaustedCount: 1, recipients: [{ index: 1, alertCount: 0, status: "skipped" }] });
+  });
+
+  it("claims a failing row for its fifth attempt", async () => {
+    const row = { ...openRow("2027-06-17T06:00:00.000Z"), status: "failed" as const, attempts: 4, error: "resend_500" };
+    const claim = vi.fn(async (recipientId: string, keys: Parameters<AlertJobDependencies["claim"]>[1]) => keys.map((key) => ({ ...key, recipientId, id: "claimed-0" }) as ClaimedAlert));
+    const result = await runDailyAlerts(dependencies({ loadData: async () => ({ ...data(), openRows: [row] }), claim }), { dryRun: false, force: false });
+    expect(claim).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({ ok: true, sentCount: 1, exhaustedCount: 0 });
+  });
 });

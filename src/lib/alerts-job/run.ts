@@ -33,6 +33,9 @@ export interface AlertJobDependencies {
 
 export interface AlertJobOptions { dryRun: boolean; force: boolean }
 
+/** A row is claimed at most this many times in total; the fifth failure is terminal. */
+export const MAX_SEND_ATTEMPTS = 5;
+
 const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const FINISH_ATTEMPTS = 2;
 
@@ -80,6 +83,7 @@ export async function runDailyAlerts(deps: AlertJobDependencies, options: AlertJ
   let sentCount = 0;
   let failedCount = 0;
   let expiredCount = 0;
+  let exhaustedCount = 0;
   let rateLimited = false;
   let hasSent = false;
   const openRows = data.openRows ?? [];
@@ -91,13 +95,14 @@ export async function runDailyAlerts(deps: AlertJobDependencies, options: AlertJ
     if (closed) expiredCount = stalePending.length;
     else console.error(JSON.stringify({ event: "alert_expire_failed", rows: stalePending.length }));
   }
-  const blocked = new Set(openRows.filter((row) => (row.status === "failed" && row.error === "expired") || claimedOnEarlierDay(row)).map(openRowKey));
+  const blocked = new Set(openRows.filter((row) => (row.status === "failed" && (row.error === "expired" || row.attempts >= MAX_SEND_ATTEMPTS)) || claimedOnEarlierDay(row)).map(openRowKey));
 
   const recipients: Array<{ index: number; alertCount: number; status: "sent" | "failed" | "skipped" }> = [];
   for (let index = 0; index < plans.length; index += 1) {
     const plan = plans[index];
     const recipient = recipientById.get(plan.recipientId)!;
     const claimableKeys = plan.keys.filter((key) => !blocked.has(openRowKey({ recipientId: plan.recipientId, ...key })));
+    exhaustedCount += plan.keys.length - claimableKeys.length;
     if (!claimableKeys.length) {
       recipients.push({ index: index + 1, alertCount: 0, status: "skipped" });
       continue;
@@ -140,5 +145,5 @@ export async function runDailyAlerts(deps: AlertJobDependencies, options: AlertJ
       throw error;
     }
   }
-  return { ok: failedCount === 0, sentCount, failedCount, expiredCount, rateLimited, recipients } as const;
+  return { ok: failedCount === 0, sentCount, failedCount, expiredCount, exhaustedCount, rateLimited, recipients } as const;
 }
