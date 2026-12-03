@@ -46,7 +46,7 @@ function failureMocks() {
   vi.spyOn(console, "error").mockImplementation(() => {});
   return {
     send: vi.fn(async () => ({ ok: true as const, id: "provider-1" })),
-    finish: vi.fn(async (..._args: Parameters<AlertJobDependencies["finish"]>) => { throw new Error("alert_finish_failed"); }),
+    finish: vi.fn(async (...args: Parameters<AlertJobDependencies["finish"]>) => { void args; throw new Error("alert_finish_failed"); }),
   };
 }
 

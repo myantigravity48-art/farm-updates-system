@@ -27,7 +27,7 @@ describe("Resend request and response", () => {
     delete process.env.ALERT_REPLY_TO;
     const timeout = new Error("The operation was aborted due to timeout");
     timeout.name = "TimeoutError";
-    const fetchMock = vi.fn(async (..._args: Parameters<typeof fetch>): Promise<Response> => { throw timeout; });
+    const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>): Promise<Response> => { void args; throw timeout; });
     vi.stubGlobal("fetch", fetchMock);
     try {
       const result = await sendEmail({ to: "sample.person@example.com", subject: "Subject", html: "<p>Hi</p>", text: "Hi", idempotencyKey: "recipient-1:abc" });
