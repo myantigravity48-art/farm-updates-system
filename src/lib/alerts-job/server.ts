@@ -3,7 +3,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { mapTemplates, mapWindows, mapFarmInput, mapStageStates } from "@/lib/data/map-rows";
 import type { Database } from "@/lib/supabase/database.types";
-import type { AlertJobData, ClaimedAlert, AlertJobDependencies } from "./run";
+import type { AlertJobData, ClaimedAlert, AlertJobDependencies, OpenAlertRow } from "./run";
 import { sendEmail } from "@/lib/email/send";
 
 type Tables = Database["public"]["Tables"];
@@ -27,7 +27,7 @@ async function loadAll<T>(query: (from: number, to: number) => PromiseLike<{ dat
 
 export async function loadAlertData(): Promise<AlertJobData> {
   const supabase = createAdminClient();
-  const [farms, farmStages, templates, windows, settingsResult, recipients, sent] = await Promise.all([
+  const [farms, farmStages, templates, windows, settingsResult, recipients, sent, pending, expiredFailed] = await Promise.all([
     loadAll<Farm>((from, to) => supabase.from("farms").select("*").order("id").range(from, to)),
     loadAll<FarmStage>((from, to) => supabase.from("farm_stages").select("*").order("id").range(from, to)),
     loadAll<Template>((from, to) => supabase.from("stage_templates").select("*").order("position").range(from, to)),
@@ -35,6 +35,8 @@ export async function loadAlertData(): Promise<AlertJobData> {
     supabase.from("alert_settings").select("*").eq("id", true).single(),
     loadAll<Recipient>((from, to) => supabase.from("recipients").select("*").eq("enabled", true).order("id").range(from, to)),
     loadAll<Notification>((from, to) => supabase.from("notification_log").select("*").eq("status", "sent").order("id").range(from, to)),
+    loadAll<Notification>((from, to) => supabase.from("notification_log").select("*").eq("status", "pending").order("id").range(from, to)),
+    loadAll<Notification>((from, to) => supabase.from("notification_log").select("*").eq("status", "failed").eq("error", "expired").order("id").range(from, to)),
   ]);
   if (settingsResult.error || !settingsResult.data) throw new Error("alert_settings_load_failed");
   const stageRowsByFarm = new Map<string, FarmStage[]>();
@@ -62,6 +64,17 @@ export async function loadAlertData(): Promise<AlertJobData> {
     },
     recipients: recipients.map((row) => ({ id: row.id, name: row.name, email: row.email, enabled: row.enabled })),
     sent: sent.flatMap((row) => row.alert_type === "done_notice" ? [] : [{ recipientId: row.recipient_id, farmStageId: row.farm_stage_id, alertType: row.alert_type, occurrenceKey: row.occurrence_key }]),
+    openRows: [...pending, ...expiredFailed].flatMap((row): OpenAlertRow[] => row.alert_type === "done_notice" ? [] : [{
+      id: row.id,
+      recipientId: row.recipient_id,
+      farmStageId: row.farm_stage_id,
+      alertType: row.alert_type,
+      occurrenceKey: row.occurrence_key,
+      status: row.status === "pending" ? "pending" : "failed",
+      attempts: row.attempts,
+      claimedAt: row.claimed_at,
+      error: row.error,
+    }]),
   };
 }
 

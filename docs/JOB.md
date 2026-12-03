@@ -4,6 +4,8 @@ The job loads farms, farm stages, templates, season windows, alert settings, ena
 
 For each recipient, the job atomically claims eligible occurrence keys before rendering and sending one digest email (or a single-alert email). A 600 ms pause separates recipient sends. It records the provider message ID on success and a short error code on failure. Failed rows can be retried immediately. A pending claim is reclaimable after 30 minutes if a process stopped before finishing it. The database unique key and claim function prevent concurrent jobs from sending the same occurrence.
 
+The Resend request carries an `Idempotency-Key` derived from the recipient and the sorted claimed row IDs. The date is not part of the key, so a retry of the same claim reuses the same provider key. If the send succeeds but recording it fails, the job retries the finish call once in process, then leaves the rows pending and continues with the next recipient. A pending row met again on the same London day is not emailed again unless the 30-minute claim window has passed, and the provider key is the same either way. At the start of a run, a pending row claimed on an earlier London day is closed as failed with error `expired`, counted as `expiredCount`, and never claimed or sent again. The planner still plans the occurrence, so the run reports a skip instead of losing it silently.
+
 If Resend returns HTTP 429, the current recipient's claims are marked failed and the remaining recipients are not sent during that run. Other failures are recorded and the job continues. An exception after claiming marks those rows failed before it is rethrown. Results and logs contain counts and codes, never recipient addresses or names.
 
 ## Environment variable names

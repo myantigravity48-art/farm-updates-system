@@ -6,10 +6,22 @@ import { renderAlertEmailHtml } from "@/lib/email/render-html";
 import { isWithinSendWindow } from "./window";
 
 export interface ClaimedAlert extends Pick<SentAlertKey, "farmStageId" | "recipientId" | "alertType" | "occurrenceKey"> { id: string }
+/**
+ * An unfinished log row. Pending rows are claims whose finish never landed; failed rows are
+ * those that must never be claimed again. Neither is treated as sent by the planner.
+ */
+export interface OpenAlertRow extends Pick<SentAlertKey, "recipientId" | "farmStageId" | "alertType" | "occurrenceKey"> {
+  id: string;
+  status: "pending" | "failed";
+  attempts: number;
+  claimedAt: string;
+  error: string | null;
+}
 export interface AlertJobData extends Omit<DailyAlertPlanInput, "today" | "sent"> {
   settings: DailyAlertPlanInput["settings"] & { sendHourLondon: number };
   recipients: Array<DailyAlertPlanInput["recipients"][number] & { email: string }>;
   sent: SentAlertKey[];
+  openRows?: OpenAlertRow[];
 }
 export interface AlertJobDependencies {
   now: () => Date;
@@ -22,14 +34,33 @@ export interface AlertJobDependencies {
 export interface AlertJobOptions { dryRun: boolean; force: boolean }
 
 const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const FINISH_ATTEMPTS = 2;
+
+function openRowKey(row: Pick<OpenAlertRow, "recipientId" | "farmStageId" | "alertType" | "occurrenceKey">): string {
+  return `${row.recipientId}|${row.farmStageId}|${row.alertType}|${row.occurrenceKey}`;
+}
+
+/** Retries the finish call once in process. Returns false when both attempts failed. */
+async function finishOnce(deps: AlertJobDependencies, ids: string[], status: "sent" | "failed", providerMessageId: string | null, error: string | null): Promise<boolean> {
+  for (let attempt = 0; attempt < FINISH_ATTEMPTS; attempt += 1) {
+    try {
+      await deps.finish(ids, status, providerMessageId, error);
+      return true;
+    } catch {
+      continue;
+    }
+  }
+  return false;
+}
 
 function matchEntry(entry: PlannedRecipientAlerts["entries"][number], row: ClaimedAlert): boolean {
   return entry.key.farmStageId === row.farmStageId && entry.key.alertType === row.alertType && entry.key.occurrenceKey === row.occurrenceKey;
 }
 
-export function buildAlertIdempotencyKey(recipientId: string, today: string, claimedIds: string[]): string {
+/** Stable for the same claimed rows on any day, so a retry reuses the provider idempotency key. */
+export function buildAlertIdempotencyKey(recipientId: string, claimedIds: string[]): string {
   const idDigest = createHash("sha256").update(claimedIds.slice().sort().join("\n")).digest("hex");
-  return `${recipientId}:${today}:${idDigest}`;
+  return `${recipientId}:${idDigest}`;
 }
 
 export async function runDailyAlerts(deps: AlertJobDependencies, options: AlertJobOptions) {
@@ -48,13 +79,30 @@ export async function runDailyAlerts(deps: AlertJobDependencies, options: AlertJ
 
   let sentCount = 0;
   let failedCount = 0;
+  let expiredCount = 0;
   let rateLimited = false;
   let hasSent = false;
+  const openRows = data.openRows ?? [];
+  const claimedOnEarlierDay = (row: OpenAlertRow) => row.status === "pending" && todayInLondon(new Date(row.claimedAt)) < today;
+
+  const stalePending = openRows.filter(claimedOnEarlierDay);
+  if (stalePending.length) {
+    const closed = await finishOnce(deps, stalePending.map((row) => row.id), "failed", null, "expired");
+    if (closed) expiredCount = stalePending.length;
+    else console.error(JSON.stringify({ event: "alert_expire_failed", rows: stalePending.length }));
+  }
+  const blocked = new Set(openRows.filter((row) => (row.status === "failed" && row.error === "expired") || claimedOnEarlierDay(row)).map(openRowKey));
+
   const recipients: Array<{ index: number; alertCount: number; status: "sent" | "failed" | "skipped" }> = [];
   for (let index = 0; index < plans.length; index += 1) {
     const plan = plans[index];
     const recipient = recipientById.get(plan.recipientId)!;
-    const claimed = await deps.claim(plan.recipientId, plan.keys);
+    const claimableKeys = plan.keys.filter((key) => !blocked.has(openRowKey({ recipientId: plan.recipientId, ...key })));
+    if (!claimableKeys.length) {
+      recipients.push({ index: index + 1, alertCount: 0, status: "skipped" });
+      continue;
+    }
+    const claimed = await deps.claim(plan.recipientId, claimableKeys);
     const ids = claimed.map((row) => row.id);
     try {
       const entries = plan.entries.filter((entry) => claimed.some((row) => matchEntry(entry, row)));
@@ -73,11 +121,12 @@ export async function runDailyAlerts(deps: AlertJobDependencies, options: AlertJ
         subject: plain.subject,
         html: html.html,
         text: plain.text,
-        idempotencyKey: buildAlertIdempotencyKey(recipient.id, today, ids),
+        idempotencyKey: buildAlertIdempotencyKey(recipient.id, ids),
       });
       hasSent = true;
       if (result.ok) {
-        await deps.finish(ids, "sent", result.id, null);
+        const recorded = await finishOnce(deps, ids, "sent", result.id, null);
+        if (!recorded) console.error(JSON.stringify({ event: "alert_finish_failed", rows: ids.length }));
         sentCount += entries.length;
         recipients.push({ index: index + 1, alertCount: entries.length, status: "sent" });
       } else {
@@ -91,5 +140,5 @@ export async function runDailyAlerts(deps: AlertJobDependencies, options: AlertJ
       throw error;
     }
   }
-  return { ok: failedCount === 0, sentCount, failedCount, rateLimited, recipients } as const;
+  return { ok: failedCount === 0, sentCount, failedCount, expiredCount, rateLimited, recipients } as const;
 }

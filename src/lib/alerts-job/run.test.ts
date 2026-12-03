@@ -28,6 +28,28 @@ function dependencies(overrides: Partial<AlertJobDependencies> = {}): AlertJobDe
   };
 }
 
+function openRow(claimedAt: string) {
+  return {
+    id: "pending-1",
+    recipientId: "r1",
+    farmStageId: "s1",
+    alertType: "heads_up" as const,
+    occurrenceKey: "1:heads_up:2027-07-01",
+    status: "pending" as const,
+    attempts: 1,
+    claimedAt,
+    error: null,
+  };
+}
+
+function failureMocks() {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  return {
+    send: vi.fn(async () => ({ ok: true as const, id: "provider-1" })),
+    finish: vi.fn(async (..._args: Parameters<AlertJobDependencies["finish"]>) => { throw new Error("alert_finish_failed"); }),
+  };
+}
+
 describe("runDailyAlerts", () => {
   it("dry runs report counts without claiming or sending", async () => {
     const claim = vi.fn(); const send = vi.fn();
@@ -148,8 +170,45 @@ describe("runDailyAlerts", () => {
     expect(send).toHaveBeenCalledOnce();
   });
 
-  it("builds a stable bounded idempotency key from sorted claimed IDs", () => {
-    expect(buildAlertIdempotencyKey("recipient-1", "2027-06-17", ["b", "a"])).toBe(buildAlertIdempotencyKey("recipient-1", "2027-06-17", ["a", "b"]));
-    expect(buildAlertIdempotencyKey("recipient-1", "2027-06-17", Array.from({ length: 100 }, (_, i) => `row-${i}`))).toHaveLength(11 + 1 + 10 + 1 + 64);
+  it("builds a stable idempotency key from the claim identity, not the date", () => {
+    expect(buildAlertIdempotencyKey("recipient-1", ["b", "a"])).toBe(buildAlertIdempotencyKey("recipient-1", ["a", "b"]));
+    expect(buildAlertIdempotencyKey("recipient-1", ["a"])).not.toBe(buildAlertIdempotencyKey("recipient-2", ["a"]));
+    expect(buildAlertIdempotencyKey("recipient-1", Array.from({ length: 100 }, (_, i) => `row-${i}`))).toHaveLength(11 + 1 + 64);
+  });
+
+  it("keeps rows pending when the finish step fails after a successful send", async () => {
+    const { finish, send } = failureMocks();
+    const result = await runDailyAlerts(dependencies({ send, finish }), { dryRun: false, force: true });
+    expect(send).toHaveBeenCalledOnce();
+    expect(finish).toHaveBeenCalledTimes(2);
+    expect(finish.mock.calls.every((call) => call[1] === "sent")).toBe(true);
+    expect(result).toMatchObject({ ok: true, sentCount: 1, expiredCount: 0 });
+    vi.restoreAllMocks();
+  });
+
+  it("does not email again when a same-day pending claim is not yet reclaimable", async () => {
+    const claim = vi.fn(async () => []);
+    const send = vi.fn();
+    const result = await runDailyAlerts(dependencies({ loadData: async () => ({ ...data(), openRows: [openRow("2027-06-17T06:00:00.000Z")] }), claim, send }), { dryRun: false, force: false });
+    expect(claim).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ sentCount: 0, expiredCount: 0, recipients: [{ index: 1, alertCount: 0, status: "skipped" }] });
+  });
+
+  it("closes a pending claim from an earlier London day as expired and never re-sends it", async () => {
+    const claim = vi.fn();
+    const send = vi.fn();
+    const finish = vi.fn(async () => {});
+    const result = await runDailyAlerts(dependencies({
+      now: () => new Date("2027-06-18T07:30:00.000Z"),
+      loadData: async () => ({ ...data(), openRows: [openRow("2027-06-17T06:00:00.000Z")] }),
+      claim,
+      send,
+      finish,
+    }), { dryRun: false, force: false });
+    expect(finish).toHaveBeenCalledWith(["pending-1"], "failed", null, "expired");
+    expect(claim).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ sentCount: 0, expiredCount: 1, recipients: [{ index: 1, alertCount: 0, status: "skipped" }] });
   });
 });

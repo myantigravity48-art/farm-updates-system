@@ -282,7 +282,7 @@ export interface Database {
           recipient_id: string;
           alert_type: "heads_up" | "reminder" | "overdue" | "window_open" | "done_notice";
           occurrence_key: string;
-          status: "sent" | "failed";
+          status: "sent" | "failed" | "pending";
           provider_message_id: string | null;
           error: string | null;
           claimed_at: string;
