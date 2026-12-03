@@ -7,7 +7,7 @@ const { runDailyAlerts } = vi.hoisted(() => ({
 vi.mock("@/lib/alerts-job/run", () => ({ runDailyAlerts }));
 vi.mock("@/lib/alerts-job/server", () => ({ createAlertJobDependencies: () => ({}) }));
 
-import { GET } from "./route";
+import { GET, maxDuration } from "./route";
 
 const ENV: Record<string, string> = {
   NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co",
@@ -39,6 +39,10 @@ function call(url = "https://example.com/api/cron/daily-alerts", authorization?:
 }
 
 describe("daily alert cron route", () => {
+  it("allows a 60 second function budget", () => {
+    expect(maxDuration).toBe(60);
+  });
+
   it("runs with the exact bearer header", async () => {
     const response = await call(undefined, "Bearer test-cron-secret");
     expect(response.status).toBe(200);

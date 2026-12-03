@@ -15,15 +15,31 @@ export function interpretResendResponse(status: number, body: unknown): ResendRe
 }
 
 const REQUIRED = ["RESEND_API_KEY", "ALERT_FROM_ADDRESS"] as const;
+export const RESEND_TIMEOUT_MS = 10_000;
+
+function isTimeoutError(error: unknown): boolean {
+  const name = typeof error === "object" && error !== null && "name" in error ? (error as { name?: unknown }).name : undefined;
+  return name === "TimeoutError" || name === "AbortError";
+}
+
 export async function sendEmail(input: { to: string; subject: string; html: string; text: string; idempotencyKey?: string }): Promise<{ ok: true; id: string } | { ok: false; errorCode: string; retry?: boolean; missingEnv?: string[] }> {
   const missingEnv = REQUIRED.filter((name) => !process.env[name]);
   if (missingEnv.length) return { ok: false, errorCode: "email_not_configured", missingEnv };
   const requestBody = buildResendRequest({ from: process.env.ALERT_FROM_ADDRESS!, to: input.to, replyTo: process.env.ALERT_REPLY_TO, subject: input.subject, html: input.html, text: input.text });
   const headers: Record<string, string> = { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" };
   if (input.idempotencyKey) headers["Idempotency-Key"] = input.idempotencyKey;
-  const response = await fetch("https://api.resend.com/emails", { method: "POST", headers, body: JSON.stringify(requestBody) });
+  let response: Response;
+  try {
+    response = await fetch("https://api.resend.com/emails", { method: "POST", headers, body: JSON.stringify(requestBody), signal: AbortSignal.timeout(RESEND_TIMEOUT_MS) });
+  } catch (error) {
+    if (isTimeoutError(error)) return { ok: false, errorCode: "resend_timeout", retry: true };
+    throw error;
+  }
   let body: unknown;
-  try { body = await response.json(); } catch { body = null; }
+  try { body = await response.json(); } catch (error) {
+    if (isTimeoutError(error)) return { ok: false, errorCode: "resend_timeout", retry: true };
+    body = null;
+  }
   const result = interpretResendResponse(response.status, body);
   return result.ok ? result : { ok: false, errorCode: result.errorCode, retry: result.retry };
 }

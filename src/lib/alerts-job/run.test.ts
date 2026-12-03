@@ -212,6 +212,20 @@ describe("runDailyAlerts", () => {
     expect(result).toMatchObject({ sentCount: 0, expiredCount: 1, recipients: [{ index: 1, alertCount: 0, status: "skipped" }] });
   });
 
+  it("continues with the next recipient after one Resend timeout", async () => {
+    const recipients = [{ id: "r1", name: "Person One", email: "sample.person@example.com", enabled: true }, { id: "r2", name: "Person Two", email: "sample.other.person@example.com", enabled: true }];
+    const send = vi.fn()
+      .mockResolvedValueOnce({ ok: false as const, retry: true, errorCode: "resend_timeout" })
+      .mockResolvedValueOnce({ ok: true as const, id: "provider-2" });
+    const finish = vi.fn(async () => {});
+    const claim = async (recipientId: string, keys: Parameters<AlertJobDependencies["claim"]>[1]) => keys.map((key) => ({ ...key, recipientId, id: `${recipientId}-row` }) as ClaimedAlert);
+    const result = await runDailyAlerts(dependencies({ loadData: async () => data(recipients), claim, send, finish }), { dryRun: false, force: false });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(finish).toHaveBeenCalledWith(["r1-row"], "failed", null, "resend_timeout");
+    expect(finish).toHaveBeenCalledWith(["r2-row"], "sent", "provider-2", null);
+    expect(result).toMatchObject({ sentCount: 1, failedCount: 1 });
+  });
+
   it("stops claiming a row after five attempts and counts it in the summary", async () => {
     const row = { ...openRow("2027-06-17T06:00:00.000Z"), status: "failed" as const, attempts: 5, error: "resend_403" };
     const claim = vi.fn();

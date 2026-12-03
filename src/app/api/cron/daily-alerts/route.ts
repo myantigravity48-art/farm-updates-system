@@ -5,6 +5,7 @@ import { createAlertJobDependencies } from "@/lib/alerts-job/server";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 async function handle(request: Request) {
   const secret = process.env.CRON_SECRET;
