@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { todayInLondon, isSendHourInLondon } from "@/lib/schedule";
+import { todayInLondon } from "@/lib/schedule";
 import { planDailyAlerts, type DailyAlertPlanInput, type PlannedRecipientAlerts, type SentAlertKey } from "@/lib/email/plan";
 import { renderAlertEmail } from "@/lib/email/render";
 import { renderAlertEmailHtml } from "@/lib/email/render-html";
+import { isWithinSendWindow } from "./window";
 
 export interface ClaimedAlert extends Pick<SentAlertKey, "farmStageId" | "recipientId" | "alertType" | "occurrenceKey"> { id: string }
 export interface AlertJobData extends Omit<DailyAlertPlanInput, "today" | "sent"> {
@@ -35,7 +36,7 @@ export async function runDailyAlerts(deps: AlertJobDependencies, options: AlertJ
   const data = await deps.loadData();
   const now = deps.now();
   const today = todayInLondon(now);
-  if (!options.force && !isSendHourInLondon(now, data.settings.sendHourLondon)) return { ok: true, skipped: "not send hour" } as const;
+  if (!options.force && !isWithinSendWindow(now, data.settings.sendHourLondon)) return { ok: true, skipped: "not send hour" } as const;
   const plans = planDailyAlerts({ ...data, today, recipients: data.recipients });
   const recipientById = new Map(data.recipients.map((recipient) => [recipient.id, recipient]));
   if (!data.recipients.some((recipient) => recipient.enabled) || plans.length === 0) return { ok: true, skipped: "nothing to send" } as const;

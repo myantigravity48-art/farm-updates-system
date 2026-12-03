@@ -42,18 +42,22 @@ describe("runDailyAlerts", () => {
     expect(await runDailyAlerts(deps, { dryRun: true, force: true })).toMatchObject({ ok: true, dryRun: true });
   });
 
-  it("runs only during the 08:00 London hour for both UTC cron entries", async () => {
+  it("runs inside the four-hour London window at its boundaries in winter", async () => {
     const winter = data();
     winter.farms = [{ ...winter.farms[0], plantingDate: "2027-12-01", anchorDate: "2027-12-01" }];
-    const winterBefore = dependencies({ now: () => new Date("2027-12-18T07:30:00.000Z"), loadData: async () => winter });
-    expect(await runDailyAlerts(winterBefore, { dryRun: false, force: false })).toEqual({ ok: true, skipped: "not send hour" });
-    const winterDuring = dependencies({ now: () => new Date("2027-12-18T08:30:00.000Z"), loadData: async () => winter });
-    expect(await runDailyAlerts(winterDuring, { dryRun: false, force: false })).toMatchObject({ ok: true, sentCount: 1 });
+    const at = (time: string) => dependencies({ now: () => new Date(time), loadData: async () => winter });
+    expect(await runDailyAlerts(at("2027-12-18T07:59:00.000Z"), { dryRun: false, force: false })).toEqual({ ok: true, skipped: "not send hour" });
+    expect(await runDailyAlerts(at("2027-12-18T08:00:00.000Z"), { dryRun: false, force: false })).toMatchObject({ ok: true, sentCount: 1 });
+    expect(await runDailyAlerts(at("2027-12-18T11:59:00.000Z"), { dryRun: false, force: false })).toMatchObject({ ok: true, sentCount: 1 });
+    expect(await runDailyAlerts(at("2027-12-18T12:00:00.000Z"), { dryRun: false, force: false })).toEqual({ ok: true, skipped: "not send hour" });
+  });
 
-    const summerDuring = dependencies({ now: () => new Date("2027-06-17T07:30:00.000Z") });
-    expect(await runDailyAlerts(summerDuring, { dryRun: false, force: false })).toMatchObject({ ok: true, sentCount: 1 });
-    const summerAfter = dependencies({ now: () => new Date("2027-06-17T08:30:00.000Z") });
-    expect(await runDailyAlerts(summerAfter, { dryRun: false, force: false })).toEqual({ ok: true, skipped: "not send hour" });
+  it("runs inside the four-hour London window at its boundaries in summer", async () => {
+    const at = (time: string) => dependencies({ now: () => new Date(time) });
+    expect(await runDailyAlerts(at("2027-06-17T06:59:00.000Z"), { dryRun: false, force: false })).toEqual({ ok: true, skipped: "not send hour" });
+    expect(await runDailyAlerts(at("2027-06-17T07:00:00.000Z"), { dryRun: false, force: false })).toMatchObject({ ok: true, sentCount: 1 });
+    expect(await runDailyAlerts(at("2027-06-17T10:59:00.000Z"), { dryRun: false, force: false })).toMatchObject({ ok: true, sentCount: 1 });
+    expect(await runDailyAlerts(at("2027-06-17T11:00:00.000Z"), { dryRun: false, force: false })).toEqual({ ok: true, skipped: "not send hour" });
   });
 
   it("sends nothing when the same hour runs twice", async () => {
@@ -66,7 +70,7 @@ describe("runDailyAlerts", () => {
     const secondClaim = vi.fn();
     const secondSend = vi.fn();
     const second = await runDailyAlerts(
-      dependencies({ loadData: async () => ({ ...data(), sent }), claim: secondClaim, send: secondSend }),
+      dependencies({ now: () => new Date("2027-06-17T10:30:00.000Z"), loadData: async () => ({ ...data(), sent }), claim: secondClaim, send: secondSend }),
       { dryRun: false, force: false },
     );
     expect(second).toEqual({ ok: true, skipped: "nothing to send" });
