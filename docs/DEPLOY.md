@@ -25,20 +25,24 @@ Set every server-only variable in Vercel for the Production environment. Set the
 
 ## Scheduler
 
-`vercel.json` declares two cron entries for the same path:
+`vercel.json` declares four cron entries for the same path:
 
 | Path | Schedule (UTC) |
 |------|----------------|
 | `/api/cron/daily-alerts` | `0 7 * * *` |
 | `/api/cron/daily-alerts` | `0 8 * * *` |
+| `/api/cron/daily-alerts` | `0 9 * * *` |
+| `/api/cron/daily-alerts` | `0 10 * * *` |
 
-There are two entries because London is UTC in winter and UTC+1 in summer. The job proceeds only when the Europe/London hour equals the stored `send_hour_london` value, which is an hour check, not a minute check. The 07:00 UTC call is the one that matches in summer; the 08:00 UTC call is the one that matches in winter. The other call returns `skipped: "not send hour"` and sends nothing.
+The job runs when the Europe/London hour is at least `send_hour_london` and less than four hours later. With the seeded value of 8, that is 08:00 to 11:59 London. In summer (BST) the 07:00, 08:00, 09:00 and 10:00 UTC calls are 08:00, 09:00, 10:00 and 11:00 London. In winter (GMT) they are 07:00, 08:00, 09:00 and 10:00 London, so the first call is outside the window and the other three run. Calls outside the window return `skipped: "not send hour"` and send nothing.
 
-`send_hour_london` is seeded to 8 and is not editable in the app. If it ever changes, the two entries above no longer line up and the job will not send. Keep it at 8.
+The later entries are retries. If a call fails before sending, the next call inside the window loads the same data and sends. If a call already sent, the planner finds the occurrence logged and the atomic claim finds nothing new, so extra calls are no-ops. The window does not widen what is sent; it widens when the same work may be retried.
 
-A second trigger in the same hour is safe. Each recipient's occurrence keys are claimed atomically before rendering, and `notification_log` has a unique key per farm stage, alert type, recipient and occurrence. A repeat run finds nothing left to claim.
+`send_hour_london` is seeded to 8 and is not editable in the app. It means the earliest send hour, not the only one. If it changes, the four entries still cover it as long as the earliest hour falls between 07:00 and 10:00 UTC, which covers both GMT and BST.
 
-If Vercel rejects two entries with an identical path, change the second entry to a distinguishing query string:
+A second trigger in the same window is safe. Each recipient's occurrence keys are claimed atomically before rendering, and `notification_log` has a unique key per farm stage, alert type, recipient and occurrence. A repeat run finds nothing left to claim.
+
+If Vercel rejects several entries with an identical path, add a distinguishing query string to the later ones:
 
 ```json
 { "path": "/api/cron/daily-alerts?slot=second", "schedule": "0 8 * * *" }
@@ -55,11 +59,11 @@ No code change is needed for that fallback. The route ignores unknown query para
 5. Choose **Deploy** and wait for the build to finish.
 6. Open **Settings → Domains**, add the app subdomain (`app.example.com`), and apply the DNS record Vercel shows in the Cloudflare steps below.
 7. Wait for the domain to show **Valid configuration**.
-8. Open **Settings → Cron Jobs** and confirm both entries from `vercel.json` are listed. Cron jobs run only on production deployments.
-9. After 08:00 Europe/London, open **Logs** and look for `daily_alerts_complete`. A run outside the send hour logs `skipped: "not send hour"`.
+8. Open **Settings → Cron Jobs** and confirm all four entries from `vercel.json` are listed. Cron jobs run only on production deployments.
+9. After 08:00 Europe/London, open **Logs** and look for `daily_alerts_complete`. A run outside the send window logs `skipped: "not send hour"`. The later entries retry a failed run during the same window.
 10. Open the production URL in a private window. Confirm `/` redirects to `/login`, `/robots.txt` disallows everything, and `/dev/tokens` and `/dev/emails` return 404.
 
-Vercel cron limits depend on the plan. Two daily entries fit the Hobby allowance. Check the current limit before adding more.
+Vercel cron limits depend on the plan. Confirm the project's plan allows four daily entries; if it does not, reduce the retry entries rather than the first one. Check the current limit before relying on the retries.
 
 ## Supabase production Auth settings
 

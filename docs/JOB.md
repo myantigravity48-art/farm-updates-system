@@ -1,6 +1,6 @@
 # Daily alert job
 
-The job loads farms, farm stages, templates, season windows, alert settings, enabled recipients and previously sent log rows. Each table query pages in blocks of 1,000 until the final short page. The planner computes eligible occurrences using today's Europe/London calendar date. Unless `force=1` is supplied, the job sends only during the configured Europe/London hour.
+The job loads farms, farm stages, templates, season windows, alert settings, enabled recipients and previously sent log rows. Each table query pages in blocks of 1,000 until the final short page. The planner computes eligible occurrences using today's Europe/London calendar date. Unless `force=1` is supplied, the job sends only during the four-hour Europe/London window that starts at the configured send hour.
 
 For each recipient, the job atomically claims eligible occurrence keys before rendering and sending one digest email (or a single-alert email). A 600 ms pause separates recipient sends. It records the provider message ID on success and a short error code on failure. Failed rows can be retried immediately. A pending claim is reclaimable after 30 minutes if a process stopped before finishing it. The database unique key and claim function prevent concurrent jobs from sending the same occurrence.
 
@@ -38,7 +38,9 @@ Until the Resend domain is verified, any email (including test emails and done n
 
 ## Schedule
 
-The gate uses `Europe/London`, including daylight saving. A scheduler needs two UTC entries, 07:00 and 08:00, because London's 08:00 is 08:00 UTC in winter and 07:00 UTC in summer. The send-hour gate lets only the matching entry through; the other call exits without sending.
+The gate uses `Europe/London`, including daylight saving. The job runs when the London hour is at least the stored `send_hour_london` and less than four hours later. With the seeded value of 8, that is 08:00 to 11:59 London.
+
+A scheduler needs four UTC entries, 07:00, 08:00, 09:00 and 10:00, because London's 08:00 is 08:00 UTC in winter and 07:00 UTC in summer. In summer all four calls fall inside the window; in winter the 07:00 UTC call is 07:00 London and exits without sending. The later entries are retries: a failed run is picked up by the next call inside the window, and a run that already sent finds nothing left to claim. `send_hour_london` keeps its meaning as the earliest send hour.
 
 ## Resend limits
 
