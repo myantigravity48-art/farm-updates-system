@@ -183,4 +183,100 @@ Checked: `src/app/api/cron/daily-alerts/route.ts` (runtime, dynamic, secret chec
 - **Fix size:** M (with A-007) / S (deadline check alone)
 - **Status:** confirmed by reading; no measurement of actual provider latency.
 
-Areas 1, 5, 6, 7, 8: not yet audited (parts 2 and 3)
+## Area 5 — Auth, security and data access
+
+Checked: `src/proxy.ts`, `src/lib/auth/public-path.ts`, `src/lib/auth/next-path.ts`, `src/lib/auth/session.ts`, `src/lib/auth/actions.ts`, `src/lib/auth/messages.ts`, `src/lib/auth/password.ts`, `src/lib/auth/display-name.ts`, `src/lib/supabase/config.ts`, `src/lib/supabase/server.ts`, `src/lib/supabase/client.ts`, `src/lib/supabase/admin.ts`, every server action under `src/lib/*/actions.ts`, every data loader under `src/lib/data`, the `/login`, `/forgot-password` and `(app)` layouts, the cron route and its public-path entry, and migrations `0001_schema.sql`, `0004_farm_functions.sql`, `0005_notes_photos_author.sql`, `0006_mark_done.sql`, `0007_lifecycle_editor.sql`, `0009_order_seedlings_and_nudge.sql`, `0011_alert_send_claims.sql`, `0012_done_notice_setting.sql`, `0013_merge_herbicide_into_weeding.sql` and `0014_persist_lifecycle_offset_days.sql` for grants, RLS, function security and storage policies. Also checked `src/lib/alerts-job/security.test.ts`, which enforces the service-role boundary.
+
+Conclusion: the access model is sound. Every one of the 9 tables has row-level security enabled, with policies for authenticated non-anonymous users only; there are no grants to `anon`; there are no `security definer` functions (all functions are `security invoker` with `search_path = ''`); the service-role key is read only in `src/lib/supabase/admin.ts` and imported only by `src/lib/alerts-job/server.ts`; every server action calls `auth.getUser()` before doing work; the app never calls `signUp`, password reset or an OAuth provider; there is no `/auth/callback` route and no `localhost` or `http://` literal in `src/`; the `farm-photos` bucket is private with authenticated-only policies and a farm-prefix check. The cron path is matched exactly (no wildcard), strips query and fragment first, and the route enforces its own timing-safe bearer check. The one real defect is the cookie flag; the other is a public-path looseness that the layout currently covers.
+
+### A-017 — Supabase session cookies are written without the `Secure` flag
+
+- **Severity:** HIGH
+- **File:** `src/proxy.ts:48-68`, `src/lib/supabase/server.ts:14-30`, `src/lib/supabase/client.ts:7`
+- **What is wrong:** All three `createServerClient`/`createBrowserClient` calls pass no `cookieOptions`, and the `@supabase/ssr` defaults (verified in `node_modules/@supabase/ssr/dist/main/utils/constants.js:4-11`) set only `path: "/"`, `sameSite: "lax"`, `httpOnly: false` and a 400-day `maxAge` — there is no `secure`. The auth access and refresh cookies are therefore issued without `Secure`, and the proxy copies back whatever options the library supplies.
+- **Why it matters:** The app is served over HTTPS, but a non-`Secure` cookie may also be set or sent over a plain-HTTP request (an accidental `http://` link, a proxy or a downgrade), which exposes the session and refresh tokens. The browser client must keep `httpOnly: false` to read the session, so the missing flag is the one avoidable weakness in the cookie.
+- **Smallest fix:** Add a shared `authCookieOptions()` returning `{ path: "/", sameSite: "lax", secure: process.env.NODE_ENV === "production" }` and pass it as `cookieOptions` to all three client factories.
+- **Fix size:** S (one helper, three call sites, one test)
+- **Status:** confirmed by reading both the call sites and the installed defaults. **Fixed** in `5dc076e`: a shared `authCookieOptions()` now sets `path: "/"`, `sameSite: "lax"` and `secure` in production, and is passed to the proxy, server and browser factories, with a test for both environments. Supabase's signed URLs, the cron secret and the admin key are unaffected.
+
+### A-018 — `isPublicPath` treats `/` as public even though the home page needs a session
+
+- **Severity:** LOW
+- **File:** `src/lib/auth/public-path.ts:22`
+- **What is wrong:** `path === "/"` is in the public set, so the proxy never redirects a signed-out visitor away from `/`. The home page is inside the `(app)` route group, so `readSession` eventually redirects, but that happens after the layout has rendered its Suspense fallback and after a server round trip to Supabase.
+- **Why it matters:** The guard is weaker than the route it protects. Today a second check catches it; if the root page ever moves outside `(app)` or the layout check is refactored, `/` becomes an unauthenticated page by accident. It also shows a loading shell before the redirect.
+- **Smallest fix:** Remove `path === "/"` from `isPublicPath` and add a test that `/` is not public.
+- **Fix size:** S
+- **Status:** confirmed by reading the proxy and the `(app)/layout.tsx` session check.
+
+**Checked, none found:** RLS coverage and policy predicates on all 9 tables; absence of `anon` grants; function security (all invoker, empty `search_path`); the service-role boundary (enforced by test); `safeNextPath` (rejects schemes, `//`, backslashes and control characters); password length rules; the login page's handling of `next`; storage bucket privacy and farm-prefix policy; recipient and farm ownership checks in `0004`/`0009`; the exact cron path and timing-safe comparison; the absence of sign-up, reset and OAuth routes; and the absence of secrets or email addresses in logged output.
+
+## Area 6 — Error handling
+
+Checked: `src/app/api/cron/daily-alerts/route.ts` (catch and status codes), `src/lib/alerts-job/run.ts` and `server.ts` (per-recipient failure isolation, finish failure), `src/lib/email/send.ts` and `done-notice-sender.ts`, `src/lib/auth/actions.ts` and `session.ts`, `src/lib/mark-done/actions.ts`, `src/lib/alerts/actions.ts`, `src/lib/actions/lifecycle.ts`, the Mark done and Alerts client components, `src/app/(app)/alerts/page.tsx`, `src/lib/data/alerts.ts` and `farm-detail.ts`, and every `console.*` call in `src/`. There is no `error.tsx`, `global-error.tsx` or `not-found.tsx` anywhere under `src/app` (listed in full).
+
+Conclusion: server-side failures are mostly converted into user-facing messages and never leak tokens or addresses; the alert job isolates a failed recipient and only logs an error code. The gaps are at the React boundary (no error pages, unguarded action calls in client components) and in two message choices that misdescribe the cause.
+
+### A-019 — No `error.tsx`, `global-error.tsx` or `not-found.tsx`
+
+- **Severity:** HIGH
+- **File:** `src/app/` (absent: `error.tsx`, `global-error.tsx`, `not-found.tsx`)
+- **What is wrong:** The App Router has no error boundary and no custom not-found page. A page that throws (`getFarmDetail` in `src/app/(app)/farms/[id]/page.tsx:15` is unguarded, as is any future page) falls through to Next's default error screen, which in production is a bare "Application error" with no way back into the app; an unknown URL or a `notFound()` call shows Next's default 404.
+- **Why it matters:** The operator has no in-app recovery: no retry button, no link to the dashboard, and no page that matches the product's calm copy or theme. A single render error strands the user until they edit the URL by hand.
+- **Smallest fix:** Add `src/app/error.tsx` (client, `reset` button plus a dashboard link), `src/app/global-error.tsx` (client, own `<html>`/`<body>`, imports `./globals.css` for the tokens) and `src/app/not-found.tsx` (short copy plus a dashboard link). Show a fixed message, never `error.message` or a stack, and use the existing `buttonClass` and tokens.
+- **Fix size:** S (three small files plus a source test)
+- **Status:** confirmed by reading the full `src/app` tree. **Fixed** in `6e6e08a`: `src/app/error.tsx`, `src/app/global-error.tsx` and `src/app/not-found.tsx` now render a fixed message with a retry (route boundary only) and a dashboard link, using the existing tokens and button styles, with a source test that asserts the files exist and never render `error.message` or a stack.
+
+### A-020 — A failed server-action request leaves client components stuck, with no message
+
+- **Severity:** MEDIUM
+- **File:** `src/components/mark-done/mark-done-provider.tsx:171-179,192-195`, `src/components/alerts/alerts-screen.tsx:55-58,77-82,119-122`, `src/components/farms/stage-timeline.tsx:152-153`
+- **What is wrong:** The components assume the server action always resolves to an `ActionResult`. `submit` sets `pending` to true and then `const result = await markStageDone(...)` with no `try`; `undo`, the Alerts saves and the timeline undo do the same. If the request itself rejects (connection drop, expired deployment, a proxy error page instead of a server-action response), the rejection is unhandled, `setPending(false)` and the error state never run, and the panel stays in its in-flight state.
+- **Why it matters:** On the Mark done sheet the panel stays on "Saving…" and the typed note is lost; on Alerts a save appears to do nothing; the user has no way to tell a failure from a slow request. The server actions catch their own errors, so this needs a transport failure — but that is exactly the case the UI must survive.
+- **Smallest fix:** Wrap each `await <action>` in `try`/`catch`/`finally`, set a short "Could not save. Check your connection and try again." message on rejection, and always clear the pending state in `finally`.
+- **Fix size:** S–M (four call sites, no new dependency)
+- **Status:** confirmed by reading every call site. The exact browser behaviour on a rejected server action is framework code, not measured here.
+
+### A-021 — A Supabase outage during sign-in is reported as a wrong password
+
+- **Severity:** MEDIUM
+- **File:** `src/lib/auth/actions.ts:31-37`
+- **What is wrong:** `signInWithPassword` does not throw on a network or 5xx failure; it returns an `AuthRetryableFetchError` in `error` (confirmed in `node_modules/@supabase/auth-js/dist/main/GoTrueClient.js:929-974`). Line 35 therefore returns `GENERIC_SIGN_IN_ERROR`, "That email and password don't match. Try again.", for an outage. `NETWORK_ERROR` in the `catch` is only reached for thrown errors such as a missing client.
+- **Why it matters:** During a Supabase incident every user is told their credentials are wrong. The likely response is to retry the password or start a reset, which cannot work, and the real cause is invisible.
+- **Smallest fix:** Check the returned error before choosing the message: if it is an `AuthRetryableFetchError` (or has `status === 0`, or `name === "AuthRetryableFetchError"`), return `NETWORK_ERROR`; otherwise return the generic credential message.
+- **Fix size:** S
+- **Status:** confirmed by reading the installed client and the action.
+
+### A-022 — The Alerts page prints the raw error text, including a migration filename
+
+- **Severity:** LOW
+- **File:** `src/app/(app)/alerts/page.tsx:9-10`, `src/lib/data/alerts.ts:31`
+- **What is wrong:** The page catches any loader error and renders `error.message` verbatim. The loader's messages include "Alert settings are missing. Apply supabase/migrations/0002_seed.sql." and other internal wording; an unexpected thrown error would print whatever its message is.
+- **Why it matters:** It leaks implementation detail (a migration path) into the UI and breaks the calm-copy rule. The operator cannot act on a filename, and a future error could expose a query or table name.
+- **Smallest fix:** Map known conditions to short user-facing sentences in the page and log the detail only in development; never render `error.message` directly.
+- **Fix size:** S
+- **Status:** confirmed by reading the page and the loader.
+
+### A-023 — Session expiry mid-action is a dead end
+
+- **Severity:** LOW
+- **File:** `src/lib/mark-done/actions.ts:166,217`, `src/lib/alerts/actions.ts:24,43,63,75,87,112`, `src/components/mark-done/mark-done-provider.tsx:174-178`
+- **What is wrong:** When the session has expired, every action returns `{ ok: false, message: "Your session has ended. Sign in again." }`. The client shows that sentence in the sheet or form but does not send the user to `/login`, and the current page keeps its stale data. Only the next navigation triggers the proxy redirect.
+- **Why it matters:** The instruction is accurate but not actionable in place; a user who does not navigate is stuck retrying an action that cannot succeed.
+- **Smallest fix:** Treat the session-ended result as a redirect: send the browser to `/login?next=<current path>` (or render a "Sign in again" link beside the message) instead of only showing text.
+- **Fix size:** S
+- **Status:** confirmed by reading the actions and their callers.
+
+### A-024 — `readSession` reports a Supabase outage as signed out
+
+- **Severity:** LOW
+- **File:** `src/lib/auth/session.ts:39-44`
+- **What is wrong:** The `catch` returns `{ status: "signed-out" }` for every error that is not `MissingSupabaseConfigError`, including a retryable network failure from `auth.getUser()`. The `(app)` layout then redirects to `/login`, so a signed-in user is treated as logged out during an outage.
+- **Why it matters:** The user is bounced to a sign-in screen that cannot work either, while their session may still be valid, and the cause is misreported — the same shape as A-021.
+- **Smallest fix:** Add an `unavailable` state for retryable fetch errors and render a short "Could not reach the server. Try again." panel instead of redirecting; keep `signed-out` for real auth errors.
+- **Fix size:** S
+- **Status:** confirmed by reading the session helper; the retryable-error shape is the same one verified for A-021.
+
+**Checked, none found:** the cron route's catch (logs only a sanitised `errorCode` and returns a generic body), per-recipient failure isolation and the finish-failure path in `src/lib/alerts-job/run.ts`, `send.ts` (10-second abort, mapped provider codes), `ignoreNoticeSendFailure` (`src/lib/email/workflows.ts:34-41`, notices never affect the mark-done result), `signPhotoPaths` (`src/lib/data/farm-detail.ts:218-232`, failed signing falls back to placeholder tiles), the proxy's catch around `getClaims` (`src/proxy.ts:71-78`), the photo-upload failure handling in `mark-done-provider.tsx` (per-file message plus a live-region summary), the lifecycle save flow (tries, catches and a flow state), and every `console.*` call in `src/` (no token, email address or email body is logged).
+
+Areas 1, 7, 8: not yet audited (part 3)
