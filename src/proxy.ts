@@ -2,6 +2,7 @@ import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { safeNextPath } from "@/lib/auth/next-path";
 import { getSupabaseConfig, MissingSupabaseConfigError } from "@/lib/supabase/config";
+import { authCookieOptions } from "@/lib/supabase/cookie-options";
 import { isPublicPath } from "@/lib/auth/public-path";
 
 type PendingCookie = { name: string; value: string; options: CookieOptions };
@@ -46,6 +47,7 @@ export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });
 
   const supabase = createServerClient(config.url, config.publishableKey, {
+    cookieOptions: authCookieOptions(),
     cookies: {
       getAll() {
         return request.cookies.getAll();
