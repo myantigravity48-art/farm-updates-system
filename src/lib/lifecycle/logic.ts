@@ -46,7 +46,26 @@ export function validateLifecycleDraft(draft: LifecycleDraft) {
   return { errors, warnings, ok: Object.keys(errors).length === 0 };
 }
 export function isDraftDirty(original: LifecycleDraft, draft: LifecycleDraft): boolean { return JSON.stringify(original) !== JSON.stringify(draft); }
-export function mapLifecycleError(code: string): string { return ({duplicate_name:"Two stages have the same name. Names must be different.",bad_window:"That date doesn't exist. Use a day that is in the month (29 February isn't allowed).",bad_name:"Enter a stage name from 1 to 60 characters.",bad_offset:"Check the timing for this stage.",incomplete:"Some lifecycle settings are missing. Reload the page and try again.",unknown_stage:"A stage could not be found. Reload the page and try again."} as Record<string,string>)[code] ?? "Something went wrong. Try again."; }
+export type SavedLifecycleStage = { id: string; name: string; offset_months: number | null; offset_days: number | null };
+export type SavedLifecycleWindow = { key: string; start_month: number; start_day: number; end_month: number; end_day: number };
+export type SavedLifecycle = { stages: SavedLifecycleStage[]; windows: SavedLifecycleWindow[] };
+export const lifecycleSaveMismatchMessage = "The saved lifecycle did not match your changes. Reload the page and try again.";
+export function persistedLifecycleMatches(draft: LifecycleDraft, saved: SavedLifecycle): boolean {
+  if (draft.stages.length !== saved.stages.length || draft.windows.length !== saved.windows.length) return false;
+  const stages = new Map(saved.stages.map(s => [s.id, s]));
+  for (const stage of draft.stages) {
+    const row = stages.get(stage.id);
+    if (!row || row.name !== stage.name.trim() || row.offset_months !== stage.offset_months || row.offset_days !== stage.offset_days) return false;
+  }
+  const windows = new Map(saved.windows.map(w => [w.key, w]));
+  for (const window of draft.windows) {
+    const row = windows.get(window.key);
+    if (!row || row.start_month !== window.start_month || row.start_day !== window.start_day || row.end_month !== window.end_month || row.end_day !== window.end_day) return false;
+  }
+  return true;
+}
+export function lifecycleSaveMismatch(draft: LifecycleDraft, saved: SavedLifecycle): string | null { return persistedLifecycleMatches(draft, saved) ? null : lifecycleSaveMismatchMessage; }
+export function mapLifecycleError(code: string): string { return ({duplicate_name:"Two stages have the same name. Names must be different.",bad_window:"That date doesn't exist. Use a day that is in the month (29 February isn't allowed).",bad_name:"Enter a stage name from 1 to 60 characters.",bad_offset:"Check the timing for this stage.",incomplete:"Some lifecycle settings are missing. Reload the page and try again.",unknown_stage:"A stage could not be found. Reload the page and try again.",save_mismatch:lifecycleSaveMismatchMessage} as Record<string,string>)[code] ?? "Something went wrong. Try again."; }
 export type ImpactFarm = { id:string; name:string; farm:FarmInput; states:StageState[] };
 function dateText(value:string|null):string { if(!value)return "Unscheduled";const [year,month,day]=value.split("-").map(Number);return `${day} ${MONTHS[month-1]} ${year}`; }
 export function diffSchedules(before:{templates:StageTemplate[];windows:SeasonWindow[]}, after:{templates:StageTemplate[];windows:SeasonWindow[]}, farms:ImpactFarm[]) {

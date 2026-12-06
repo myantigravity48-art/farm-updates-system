@@ -21,6 +21,8 @@
 17. Run `supabase/checks/0012_checks.sql` to verify the required column, default value and anonymous privilege exclusion.
 18. Confirm `public.farms` is empty before applying `supabase/migrations/0013_merge_herbicide_into_weeding.sql`. This migration refuses to run when farms exist; do not delete farm data just to apply it.
 19. Run `supabase/checks/0013_checks.sql` to verify the eight-stage lifecycle and farm-stage coverage.
+20. Paste and run `supabase/migrations/0014_persist_lifecycle_offset_days.sql` to replace `save_lifecycle` with the current definition that persists `offset_days` and raises `save_mismatch` if a submitted stage or window value does not reach its table. This agent wrote the migration and its checks but did not apply them to Supabase.
+21. Run `supabase/checks/0014_checks.sql` to verify the function keeps its security settings, a changed days offset persists and reads back, and execute stays authenticated-only.
 
 ## Tables
 
@@ -113,6 +115,12 @@ Migration `0012_done_notice_setting.sql` adds `done_notice_enabled boolean not n
 ## Lifecycle merge (0013)
 
 `0013_merge_herbicide_into_weeding.sql` requires that `farms` is empty, removes the after-planting Herbicide template at month 3, and assigns the eight target stage positions by trigger attributes and offsets. It renames the three round-weeding templates and updates their `updated_at` and `updated_by_name` fields. A final assertion rolls back if the ordered template set is not exactly the target lifecycle. It also replaces `create_farm` and `create_farms_bulk` so their initial and lower stage positions come from `stage_templates`, not hard-coded values. Run `supabase/checks/0013_checks.sql` after applying it; the migration itself is not applied by this repository task.
+
+## Lifecycle offset persistence (0014)
+
+`0014_persist_lifecycle_offset_days.sql` replaces `public.save_lifecycle(jsonb,jsonb,text)` with the same security invoker function, empty search path, execute grants and input validation as the 0009 definition. The stage update writes `name`, `offset_months` and `offset_days`; 0009 already included `offset_days`, and 0014 keeps it. After both updates the function raises `save_mismatch` if any submitted value did not reach `stage_templates` or `season_windows`.
+
+The server action `saveLifecycle` re-reads both tables after the RPC and returns the saved rows only when they equal the submitted draft; otherwise it returns a clear error and the editor keeps its form values. `supabase/checks/0014_checks.sql` proves the round-trip with a rolled-back transaction. This repository task wrote 0014 and its checks but did not apply them.
 
 Every table has row-level security enabled. No table is accessible to the `anon` role. Every authenticated policy (including storage) also rejects a JWT whose `is_anonymous` claim is true, so anonymous sign-ins cannot read or write data.
 

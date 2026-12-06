@@ -1,8 +1,9 @@
 # Status
 
-Last updated: 2026-12-03
+Last updated: 2026-12-06
 
 ## Recent update
+- Lifecycle save verification (Prompt Z8, AUDIT A-004) is complete in one commit: migration `0014_persist_lifecycle_offset_days.sql` replaces `save_lifecycle` with the current definition (0009 already persisted `offset_days`) and raises `save_mismatch` when a submitted stage or window value does not reach its table; `supabase/checks/0014_checks.sql` proves a changed days offset reads back in a rolled-back transaction. `saveLifecycle` now re-reads `stage_templates` and `season_windows` after the RPC and returns success only when the saved rows equal the submitted draft, so the editor no longer shows "Lifecycle saved" on a silent revert. The migration and checks were written but NOT applied to Supabase. Tests: 397 passing; `test:tz`, lint (zero warnings), typecheck and build pass.
 - Alert job reliability pass (Prompt Z7) is complete, one commit per decision: the job runs during the four-hour London window that starts at `send_hour_london`, and four UTC cron entries at 07:00, 08:00, 09:00 and 10:00 act as retries (`99771da`, `71bfcdd`); the clock is read once before any data load (`5f0e5da`); the Resend idempotency key is stable per claimed row set, a failed finish leaves rows pending instead of marking them failed, and a pending row from an earlier London day is closed as expired (`b005011`); failed rows stop being claimed after five attempts and are counted as `exhaustedCount` (`b0c076a`); Resend calls abort after 10 seconds with `resend_timeout` for that row only, and the cron route allows 60 seconds (`2d1f9bb`). Two test files were then cleaned of lint warnings (`68fbda6`). AUDIT A-001, A-002, A-005, A-008, A-013 and A-014 are marked fixed. No migration, UI change, email wording change or change to the schedule engine. Tests: 394 passing; `test:tz`, lint (zero warnings), typecheck and build pass.
 - Pre-deploy pass (Prompt Z6) is complete, one commit per code item: `/dev/tokens` and `/dev/emails` return `notFound()` in production (`7b47338`); `vercel.json` schedules `/api/cron/daily-alerts` at 07:00 and 08:00 UTC, with tests for the London 08:00 gate in winter and summer, a repeat run that sends nothing, and query-string-safe public path handling (`a70a632`); cron auth tests cover the exact bearer, wrong, missing and malformed headers, plus route-level 401s (`39dd740`); `/robots.txt` disallows all and the root layout sends `noindex, nofollow` (`fe45cfe`); `docs/DEPLOY.md` records the environment variable names, the two-cron rationale and the Vercel, Supabase Auth and Cloudflare DNS steps. The read-only security review found no secret values in tracked files, no secret in a `NEXT_PUBLIC_` variable, the service-role key confined to `src/lib/supabase/admin.ts`, no logging of addresses or email bodies, generic user-facing errors, an auth check in every server action, and a private `farm-photos` bucket. Tests: 384 passing; `test:tz`, lint, typecheck and build pass. Nothing was checked in a browser or against a live Vercel project.
 - Polish pass 5 (Prompt Z5, final polish) is complete, one commit per item: `/farms` has a name search shared with the farm rail, kept in `?q=`, with a shared empty state and matcher tests (`50ad6cf`); `viewportFit: "cover"` plus top safe-area padding on the shell, fixed panels and full-height dialogs (`789a50d`); the `theme-color` meta now follows the in-app theme, corrected before first paint and on every toggle (`ecc1fce`); code-generated icons at `/icon`, `/apple-icon`, `/icon-192`, `/icon-512` and `/icon-512-maskable`, added to the manifest (`f19e02a`); the login proxy allows the manifest and generated icons, covered by tests (`4f50fc9`); the login photograph is renamed from `login-moss (1).jpg` to `login-moss.jpg` (`963abcf`). Tests: 369 passing; `test:tz`, lint, typecheck and build pass. Nothing was checked in a browser; every visual claim is inferred from code.
@@ -37,7 +38,7 @@ Last updated: 2026-12-03
 - Step 5g-1 done: Order seedlings lifecycle, weekly overdue reminders, clearing-window nudges, and migration `0009_order_seedlings_and_nudge.sql` are applied.
 - Step 5h done: the Schedule page and Dashboard links are built. All v1 screens are complete.
 - Step 6a done: HTML email rendering, the daily alert planner and the `/dev/emails` preview are implemented. The preview should be removed before launch.
-- Migrations 0001–0013 are applied to the live database.
+- Migrations 0001–0013 are applied to the live database. Migration 0014 is written but not applied.
 
 ## Decisions
 - Alerts are email only (Resend). WhatsApp and SMS are dropped.
@@ -53,6 +54,7 @@ Last updated: 2026-12-03
 The dev pages now return 404 in production. Delete `/dev/tokens` and `/dev/emails` when they are no longer useful in development.
 
 ## Waiting on
+- Apply `supabase/migrations/0014_persist_lifecycle_offset_days.sql` and run `supabase/checks/0014_checks.sql`; A-004's database assertion is not live until then.
 - Apply `supabase/migrations/0013_merge_herbicide_into_weeding.sql` and run `supabase/checks/0013_checks.sql` to complete step 5i; the migration requires zero farms.
 - The corrected dry-season months and whether a monitoring reminder is wanted later, as listed in `PRODUCT.md`.
 - Project domain, so Resend can send verified email
@@ -60,6 +62,7 @@ The dev pages now return 404 in production. Delete `/dev/tokens` and `/dev/email
 - Phase 2 designs (Costs, Workers) not made yet
 
 ## Open items
+- A-004's database half was already fixed by migration 0009, which the audit did not account for; 0014 restates it and adds the `save_mismatch` assertion. The audit text still cites 0007 as the failing definition.
 - The five-attempt cap and the `expired` block are enforced in the alert job, not in `claim_alert_rows`, because this pass allowed no migration. Another caller of the claim function would still be able to claim those rows.
 - A pending row from an earlier London day is closed as expired without knowing whether its email left Resend. This prevents duplicates; the cost is that a crash before the send and before midnight can drop that occurrence instead of retrying it the next day.
 - The Schedule farm filter is still a native select. A searchable picker is deferred until it can be built with existing primitives; see `docs/POLISH.md`.

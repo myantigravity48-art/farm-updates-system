@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { authorNameFromUser } from "@/lib/auth/author-name";
-import { diffSchedules, validateLifecycleDraft, type LifecycleDraft } from "@/lib/lifecycle/logic";
+import { diffSchedules, lifecycleSaveMismatch, validateLifecycleDraft, type LifecycleDraft } from "@/lib/lifecycle/logic";
 import { createClient } from "@/lib/supabase/server";
 import { mapFarmInput, mapStageStates, mapTemplates, mapWindows } from "@/lib/data/map-rows";
 
@@ -39,8 +39,13 @@ export async function saveLifecycle(draft: LifecycleDraft) {
     const name=authorNameFromUser(auth.user);
     const {error}=await supabase.rpc("save_lifecycle",{p_stages:draft.stages.map(s=>({id:s.id,name:s.name.trim(),offset_months:s.offset_months,offset_days:s.offset_days})),p_windows:draft.windows,p_updated_by_name:name});
     if(error){const code=error.message.split(":")[0]; const {mapLifecycleError}=await import("@/lib/lifecycle/logic"); return {ok:false as const,message:mapLifecycleError(code)};}
+    const [stages,windows]=await Promise.all([supabase.from("stage_templates").select("*").order("position"),supabase.from("season_windows").select("*")]);
+    if(stages.error||windows.error)return {ok:false as const,message:"Could not confirm the lifecycle save. Reload the page and try again."};
+    const saved={stages:stages.data??[],windows:windows.data??[]};
+    const mismatch=lifecycleSaveMismatch(draft,saved); if(mismatch)return {ok:false as const,message:mismatch};
     revalidatePath("/"); revalidatePath("/farms"); revalidatePath("/settings/lifecycle");
-    const [{data:farms},{data:stamp}]=await Promise.all([supabase.from("farms").select("id"),supabase.from("stage_templates").select("updated_at").order("updated_at",{ascending:false}).limit(1).maybeSingle()]); for(const farm of farms??[])revalidatePath(`/farms/${farm.id}`);
-    return {ok:true as const,message:"Lifecycle saved",updatedBy:name,updatedAt:stamp?.updated_at??""};
+    const {data:farms}=await supabase.from("farms").select("id"); for(const farm of farms??[])revalidatePath(`/farms/${farm.id}`);
+    const updatedAt=[...saved.stages,...saved.windows].map(r=>r.updated_at).filter((v):v is string=>typeof v==="string").sort().at(-1)??"";
+    return {ok:true as const,message:"Lifecycle saved",stages:saved.stages,windows:saved.windows,updatedBy:name,updatedAt};
   } catch { return {ok:false as const,message:"Could not save lifecycle settings. Try again."}; }
 }

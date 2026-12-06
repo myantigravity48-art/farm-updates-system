@@ -49,7 +49,7 @@ Checked: mark done / undo / manual dates / planting-date changes (`src/lib/mark-
 - **Why it matters:** The UI shows "Lifecycle saved", marks the draft as not dirty (`setOriginal(draft)`), and the "Unsaved" badge disappears, but a reload shows the old value. The preview dialog also claims farm dates will change when they will not. The order-seedlings stage is the only current `after_stage_done` stage, so its one editable timing is silently read-only.
 - **Smallest fix:** Add `offset_days=nullif(s.value->>'offset_days','null')::integer` to the update in `save_lifecycle`, and validate 0–365 server-side for `after_stage_done` stages (and null otherwise), matching `validateLifecycleDraft`. Add a test that saves a changed `offset_days` and re-reads it.
 - **Fix size:** S (new migration) + S (test)
-- **Status:** confirmed by reading both the caller and the SQL.
+- **Status:** confirmed by reading both the caller and the SQL. **Fixed**: the latest definition (migration 0009) already wrote `offset_days`, so the live database is not silently reverting it; migration 0014 restates that definition and raises `save_mismatch` if a submitted value does not persist, and `saveLifecycle` now re-reads both tables and reports success only when the saved rows equal the submitted draft.
 
 ### A-005 — A send that succeeds but is not recorded is re-sent on a later day
 

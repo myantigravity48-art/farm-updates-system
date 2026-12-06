@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { daysInMonth, diffSchedules, isDraftDirty, lifecycleSaveTransition, mapLifecycleError, validateLifecycleDraft, type LifecycleDraft } from "./logic";
+import { daysInMonth, diffSchedules, isDraftDirty, lifecycleSaveMismatch, lifecycleSaveMismatchMessage, lifecycleSaveTransition, mapLifecycleError, persistedLifecycleMatches, validateLifecycleDraft, type LifecycleDraft, type SavedLifecycle } from "./logic";
 import type { StageState } from "@/lib/schedule";
 const base=():LifecycleDraft=>({stages:Array.from({length:8},(_,i)=>({id:`id${i}`,position:i+1,name:`Stage ${i+1}`,trigger_type:i===0||i===2?"season_window":i===1?"after_stage_done":"after_planting",window_key:i===0?"dry_season":i===2?"planting":null,anchor_window_key:i===1?"dry_season":null,offset_months:i===3?3:i===4?4:i===5?7:i===6?11:i===7?12:null,offset_days:i===1?0:null})),windows:[{key:"dry_season",start_month:11,start_day:1,end_month:3,end_day:31},{key:"planting",start_month:4,start_day:20,end_month:7,end_day:15}]});
 describe("lifecycle validation",()=>{
@@ -15,4 +15,10 @@ describe("schedule impact",()=>{const before={templates:Array.from({length:8},(_
  const farm:{id:string;name:string;farm:{anchorDate:"2026-01-01";plantingDate:"2026-04-20"};states:StageState[]}={id:"f",name:"Farm",farm:{anchorDate:"2026-01-01",plantingDate:"2026-04-20"},states:before.templates.map(t=>({position:t.position,isDone:false,doneDate:null,dueDateOverride:null}))};
  it("detects changed open window and offsets, ignoring done and overridden stages",()=>{const after=structuredClone(before);after.windows[0].startDay=2;after.templates[3].offsetMonths=9;farm.states[4].isDone=true;farm.states[5].dueDateOverride="2026-09-01";const result=diffSchedules(before,after,[farm]);expect(result.stagesChanged).toBe(2);expect(result.farmsChanged).toBe(1);});
  it("handles no farms and unchanged schedules",()=>{expect(diffSchedules(before,before,[])).toMatchObject({farmsChanged:0,stagesChanged:0,examples:[]});expect(diffSchedules(before,before,[farm]).stagesChanged).toBe(0);});
+});
+describe("saved lifecycle comparison",()=>{
+ const saved=():SavedLifecycle=>{const d=base();return {stages:d.stages.map(s=>({id:s.id,name:s.name.trim(),offset_months:s.offset_months,offset_days:s.offset_days})),windows:d.windows.map(w=>({key:w.key,start_month:w.start_month,start_day:w.start_day,end_month:w.end_month,end_day:w.end_day}))};};
+ it("matches submitted values read back from the database",()=>{const d=base();expect(persistedLifecycleMatches(d,saved())).toBe(true);expect(lifecycleSaveMismatch(d,saved())).toBeNull();d.stages[0].name="  Stage 1  ";expect(persistedLifecycleMatches(d,saved())).toBe(true);});
+ it("fails the error path when a days offset does not persist",()=>{const a=base(),b=saved();a.stages[1].offset_days=7;expect(persistedLifecycleMatches(a,b)).toBe(false);expect(lifecycleSaveMismatch(a,b)).toBe(lifecycleSaveMismatchMessage);expect(mapLifecycleError("save_mismatch")).toBe(lifecycleSaveMismatchMessage);});
+ it("rejects missing, renamed, or re-dated rows",()=>{const d=base();const missing=saved();missing.stages.pop();expect(persistedLifecycleMatches(d,missing)).toBe(false);const renamed=saved();renamed.stages[0].name="Other";expect(persistedLifecycleMatches(d,renamed)).toBe(false);const offset=saved();offset.stages[3].offset_months=9;expect(persistedLifecycleMatches(d,offset)).toBe(false);const window=saved();window.windows[0].end_day=30;expect(persistedLifecycleMatches(d,window)).toBe(false);});
 });
